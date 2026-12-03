@@ -3,15 +3,39 @@
 The AI Knowledge & Decision Support Platform is a single-user local application. The React UI and FastAPI routes share an origin. A Python worker loads three local model checkpoints on demand; no external inference endpoint is used.
 
 ```mermaid
-flowchart LR
-    UI["React: Ask, Ingest, Review"] <-->|HTTP JSON| API["FastAPI / Uvicorn"]
-    API --> SQL["SQLite: documents, chunks, vectors"]
-    API --> Engine["PyTorch model engine"]
-    Engine --> E5["Multilingual E5 embeddings"]
-    Engine --> CE["Multilingual cross-encoder"]
-    Engine --> Qwen["Qwen 2.5 via Transformers"]
-    Cache["Hugging Face model cache"] --> Engine
+%%{init: {'theme': 'default'}}%%
+flowchart TD
+    subgraph Frontend["Frontend"]
+        UI["React: Ask, Ingest, Review"]
+    end
+    subgraph Backend["Backend and local model runtime"]
+        API["FastAPI / Uvicorn"]
+        Engine["PyTorch model engine"]
+        E5["Multilingual E5 embeddings"]
+        CE["Multilingual cross-encoder"]
+        Qwen["Qwen 2.5 via Transformers"]
+    end
+    subgraph Data["Local data layer"]
+        SQL[("SQLite: documents, chunks, vectors")]
+        Cache[("Hugging Face model cache")]
+    end
+    UI <-->|"HTTP REST / JSON or multipart upload"| API
+    API <-->|"SQL: document and vector operations"| SQL
+    API -->|"Encode, rerank or generate"| Engine
+    Engine -->|"Encode queries and passages"| E5
+    Engine -->|"Score query-passage pairs"| CE
+    Engine -->|"Generate from numbered evidence"| Qwen
+    Cache -->|"Load local checkpoints"| Engine
+    classDef frontend fill:#dbeafe,stroke:#2563eb,color:#111827;
+    classDef backend fill:#dcfce7,stroke:#16a34a,color:#111827;
+    classDef database fill:#ffedd5,stroke:#ea580c,color:#111827;
+    classDef external fill:#f3e8ff,stroke:#9333ea,color:#111827;
+    class UI frontend;
+    class API,Engine,E5,CE,Qwen backend;
+    class SQL,Cache database;
 ```
+
+See [System architecture](SYSTEM_ARCHITECTURE.md) for the complete system diagram and [Threat model](THREAT_MODEL.md) for security controls and limitations.
 
 ## Ingestion and review
 
@@ -34,27 +58,45 @@ PDF uploads use `POST /api/documents/pdf` (multipart). The parser accepts select
 ## Retrieval and generation
 
 ```mermaid
-sequenceDiagram
-    participant UI as React
-    participant API as FastAPI
-    participant DB as SQLite
-    participant ML as PyTorch models
-    UI->>API: Question and requested answer locale
-    API->>DB: Published chunks with matching embedding model
-    API->>ML: Encode question with E5 query prefix
-    API->>API: Exact cosine scan and threshold; retain up to 8
-    alt No evidence meets the gate
-        API-->>UI: Localized abstention
-    else Candidates available
-        API->>ML: Cross-encode passages and apply relevance gate
-        alt No passage passes reranking
-            API-->>UI: Localized abstention
-        else Reranked evidence available
-            API->>ML: Qwen generates from numbered evidence
-            API->>API: Validate citation IDs
-            API-->>UI: Answer and cited passages, or abstention
-        end
+%%{init: {'theme': 'default'}}%%
+flowchart TD
+    subgraph Frontend["Frontend"]
+        Question["Question and requested response language"]
+        Display["Display response above passages"]
     end
+    subgraph Backend["API and local model runtime"]
+        Encode["Encode question with E5 query prefix"]
+        Scan["Exact vector similarity scan<br/>Keep up to eight qualifying chunks"]
+        Rank["Cross-encode candidates<br/>Keep up to four qualifying passages"]
+        SearchResult["Return ranked passages"]
+        Optional{"Include an AI response?"}
+        Generate["POST /api/ask repeats retrieval<br/>Qwen generates from numbered evidence"]
+        Validate["Check citation IDs<br/>Mark invalid references as unverified"]
+        Abstain["No qualifying evidence<br/>Return no passages or abstain"]
+    end
+    subgraph Data["Local data layer"]
+        DB[("SQLite: published chunks<br/>Matching embedding model")]
+    end
+    Question -->|"HTTP POST /api/search · JSON"| Encode
+    Encode -->|"Normalized query vector"| Scan
+    DB -->|"SQL SELECT: published text and vectors"| Scan
+    Scan -->|"Candidates meet similarity threshold"| Rank
+    Scan -->|"No candidates meet threshold"| Abstain
+    Rank -->|"Passages meet reranker threshold"| SearchResult
+    Rank -->|"No passage meets threshold"| Abstain
+    SearchResult -->|"HTTP JSON: ranked passages"| Optional
+    Optional -->|"Yes: HTTP POST /api/ask · JSON"| Generate
+    Optional -->|"No: display passages only"| Display
+    Generate -->|"Generated text and source labels"| Validate
+    Validate -->|"HTTP JSON: response, references and metrics"| Display
+    Abstain -->|"HTTP JSON: empty results or localized abstention"| Display
+    classDef frontend fill:#dbeafe,stroke:#2563eb,color:#111827;
+    classDef backend fill:#dcfce7,stroke:#16a34a,color:#111827;
+    classDef database fill:#ffedd5,stroke:#ea580c,color:#111827;
+    classDef external fill:#f3e8ff,stroke:#9333ea,color:#111827;
+    class Question,Display frontend;
+    class Encode,Scan,Rank,SearchResult,Optional,Generate,Validate,Abstain backend;
+    class DB database;
 ```
 
 Normalized vectors are compared by dot product, with a default threshold of 0.72. Search scans published vectors across locales. The multilingual cross-encoder reorders up to eight candidates; up to four with a reranker score of at least 0 go to Qwen. Both thresholds are configurable and need calibration for larger corpora. Qwen uses its chat template, greedy decoding, PyTorch inference mode and a cap of 220 new tokens. A model exception at the API boundary may result in HTTP 503; the API does not silently switch to a different model or claim to have generated an answer.

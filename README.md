@@ -6,7 +6,7 @@ Developed by Alessio Maria D'Amico
 
 A local web application for ingesting text documents, reviewing versions, and asking questions against published material. Search returns relevant published passages; an optional local Qwen response appears above them, with source references checked against the retrieved material. The example corpus uses synthetic IT operations documents.
 
-[Architecture and request flow](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Evaluation cases](evaluation/cases.json)
+[System architecture diagram](docs/SYSTEM_ARCHITECTURE.md) · [Architecture and request flow](docs/ARCHITECTURE.md) · [Threat model](docs/THREAT_MODEL.md) · [Evaluation cases](evaluation/cases.json)
 
 ## MVP Demonstration
 
